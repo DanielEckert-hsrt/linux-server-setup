@@ -1,34 +1,41 @@
-# Linux Home Server Setup (Xubuntu / Ubuntu 24.04 LTS)
+# Linux Home Server Setup (Linux Mint 22 XFCE Edition)
 
-Ein-Befehl-Setup-Skript fuer einen lautlosen Linux-Heimserver (Go-Server, Minecraft-Server, Remote Desktop & Netzwerk-Backups).
+Schlankes Ein-Befehl-Setup-Skript fuer einen lautlosen Linux-Heimserver (Basis fuer `go-server` + Minecraft-Vorbereitung, mit grafischem Windows Remote Desktop).
 
-## Was wird installiert & eingerichtet?
+## 1. Linux installieren (einmalig per USB-Stick)
 
-- **Fernzugriff & Sicherheit:** `xrdp` (Windows Remote Desktop), `openssh-server`, `ufw` (Firewall auf lokales Netz beschraenkt), `unattended-upgrades`
-- **Hardware-Checks:** `smartmontools` (SSD-Gesundheit), `lm-sensors` (Temperaturen), `htop`
-- **Go-Server & Tunnel:** `git`, aktuelles **Go** (`/usr/local/go`), `cloudflared`
-- **Minecraft:** `openjdk-21-jre-headless` (Java 21)
-- **Backups & Verwaltung:** `samba` (Freigabe `/srv/backups`), `restic`, `cockpit` (Web-Dashboard auf Port 9090), `docker.io` (optional mit `--no-docker` ueberspringbar)
+1. **Linux Mint 22 (XFCE Edition)** herunterladen: https://linuxmint.com/edition.php?id=317
+2. Mit **Rufus** oder **BalenaEtcher** auf einen USB-Stick schreiben.
+3. Vom USB-Stick booten und Linux Mint grafisch installieren.
 
-## Ausfuehren (nach frischer Xubuntu/Ubuntu-Installation)
+## 2. Setup-Skript ausfuehren
+
+Nach der Installation auf dem Server das Terminal oeffnen und diesen einen Befehl ausfuehren:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/DanielEckert-hsrt/linux-server-setup/main/setup.sh -o setup.sh && sudo bash setup.sh
 ```
 
-Ohne Docker:
+## Was wird installiert & eingerichtet?
 
-```bash
-curl -fsSL https://raw.githubusercontent.com/DanielEckert-hsrt/linux-server-setup/main/setup.sh -o setup.sh && sudo bash setup.sh --no-docker
-```
+- **Grafischer Fernzugriff:** `xrdp` (fuer Windows *Remotedesktopverbindung* / `mstsc`) + `openssh-server` als kleiner Fallback
+- **Sicherheit:** `ufw` (Firewall – Remote Desktop & SSH nur aus dem lokalen Heimnetz erlaubt), `unattended-upgrades` (automatische Sicherheitsupdates)
+- **Hardware-Check (luefterloser Mini-PC):** `smartmontools` (SSD-Gesundheit), `lm-sensors` (CPU-Temperaturen)
+- **Go-Server-Basis:** `git`, aktuelles **Go** (`/usr/local/go`), `cloudflared` (Cloudflare Tunnel)
+- **Minecraft-Vorbereitung:** `openjdk-21-jre-headless` (Java 21)
+- **24/7-Betrieb:** Automatischer Ruhezustand/Standby wird deaktiviert, damit der Server nicht einschlaeft
 
-## Nach dem Skript
+## 3. Nach dem Skript
 
-1. **Samba-Passwort setzen** (fuer Windows-Netzlaufwerk `\\<server-ip>\backups`):
+1. **Einmal neu starten:**
    ```bash
-   sudo smbpasswd -a $USER
+   sudo reboot
    ```
-2. **Neustart** (`sudo reboot`), damit `PATH` fuer Go, Docker-Gruppe und XRDP sauber aktiv sind.
-3. **Verbinden:**
-   - **Windows Remote Desktop (`mstsc`):** `<server-ip>`
-   - **Cockpit Web-Dashboard:** `https://<server-ip>:9090`
+2. **Per Windows Remote Desktop verbinden:**
+   - Auf dem Windows-PC **Remotedesktopverbindung** (`mstsc`) oeffnen und die lokale IP des Servers eingeben.
+   - **Wichtig:** Wenn noch ein Monitor angeschlossen ist, dort vorher ausloggen (XRDP kann sich nicht mit demselben Benutzer verbinden, der lokal schon am Bildschirm angemeldet ist).
+3. **Optional Hardware pruefen:**
+   ```bash
+   sensors
+   sudo smartctl -H /dev/nvme0n1   # bzw. /dev/sda bei SATA-SSD
+   ```
