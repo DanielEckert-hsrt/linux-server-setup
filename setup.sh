@@ -2,13 +2,13 @@
 set -euo pipefail
 
 # ==============================================================================
-# Slim Home Server Setup Script for Linux Mint 22 (XFCE Edition) / Ubuntu 24.04
+# Slim Home Server Setup Script for Linux Mint 22.x with Xfce (amd64)
 #
 # Installs & configures:
 #   - Remote access:  xrdp (Windows Remote Desktop), openssh-server
 #   - Security:       ufw (LAN-only firewall), unattended-upgrades
 #   - Hardware check: smartmontools (SSD health), lm-sensors (CPU temps)
-#   - Go server base: git, latest Go (/usr/local/go), cloudflared
+#   - Go server base: git, pinned Go (/usr/local/go), cloudflared
 #   - Minecraft prep: openjdk-21-jre-headless (Java 21)
 #   - 24/7 operation: disables automatic system sleep/suspend
 #
@@ -26,8 +26,30 @@ if [[ "${EUID}" -ne 0 ]]; then
   exit 1
 fi
 
-TARGET_USER="${SUDO_USER:-$(logname 2>/dev/null || echo root)}"
-TARGET_HOME="$(getent passwd "$TARGET_USER" | cut -d: -f6)"
+if [[ ! -r /etc/os-release ]]; then
+  echo "Linux Mint 22.x erforderlich. /etc/os-release fehlt." >&2
+  exit 1
+fi
+# shellcheck source=/dev/null
+. /etc/os-release
+if [[ ${ID:-} != linuxmint || ! ${VERSION_ID:-} =~ ^22(\.[0-9]+)?$ ]]; then
+  echo "Dieses Setup ist nur fuer Linux Mint 22.x vorgesehen." >&2
+  exit 1
+fi
+if [[ $(dpkg --print-architecture) != amd64 ]] || ! command -v xfce4-session >/dev/null; then
+  echo "Linux Mint 22.x mit Xfce auf amd64 erforderlich." >&2
+  exit 1
+fi
+
+TARGET_USER="${SUDO_USER:-}"
+if [[ -z "$TARGET_USER" || "$TARGET_USER" == root ]]; then
+  echo "Bitte aus dem normalen Desktop-Konto mit sudo bash setup.sh starten." >&2
+  exit 1
+fi
+if ! TARGET_HOME="$(getent passwd "$TARGET_USER" | cut -d: -f6)" || [[ ! -d "$TARGET_HOME" ]]; then
+  echo "Kein Home-Verzeichnis fuer ${TARGET_USER} gefunden." >&2
+  exit 1
+fi
 
 echo "==> Starte schlankes Server-Setup fuer Benutzer: ${TARGET_USER} (${TARGET_HOME})"
 
@@ -53,15 +75,23 @@ apt-get install -y \
   git \
   openjdk-21-jre-headless
 
-echo "==> [3/6] Aktuelles Go installieren..."
-ARCH="$(dpkg --print-architecture)"
-GO_VERSION="$(curl -fsSL 'https://go.dev/VERSION?m=text' | head -n 1 | tr -d '\r')"
-GO_TARBALL="${GO_VERSION}.linux-${ARCH}.tar.gz"
-echo "    Lade ${GO_TARBALL}..."
-curl -fsSL "https://go.dev/dl/${GO_TARBALL}" -o "/tmp/${GO_TARBALL}"
-rm -rf /usr/local/go
-tar -C /usr/local -xzf "/tmp/${GO_TARBALL}"
-rm -f "/tmp/${GO_TARBALL}"
+GO_VERSION="go1.27.5"
+GO_SHA256="174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91"
+echo "==> [3/6] ${GO_VERSION} einrichten..."
+if [[ -x /usr/local/go/bin/go && -x /usr/local/go/bin/gofmt ]] &&
+   [[ "$(GOTOOLCHAIN=local /usr/local/go/bin/go version 2>/dev/null)" == "go version ${GO_VERSION} linux/amd64" ]]; then
+  echo "    ${GO_VERSION} ist bereits installiert."
+else
+  (
+    GO_TMP="$(mktemp -d /usr/local/.go-install.XXXXXXXX)"
+    trap 'rm -rf -- "$GO_TMP"' EXIT
+    curl -fsSL "https://go.dev/dl/${GO_VERSION}.linux-amd64.tar.gz" -o "$GO_TMP/go.tar.gz"
+    echo "${GO_SHA256}  $GO_TMP/go.tar.gz" | sha256sum -c -
+    tar -C "$GO_TMP" -xzf "$GO_TMP/go.tar.gz"
+    rm -rf /usr/local/go
+    mv "$GO_TMP/go" /usr/local/go
+  )
+fi
 
 ln -sf /usr/local/go/bin/go /usr/local/bin/go
 ln -sf /usr/local/go/bin/gofmt /usr/local/bin/gofmt
@@ -72,7 +102,7 @@ EOF
 chmod 644 /etc/profile.d/go.sh
 
 echo "==> [4/6] Cloudflare Tunnel (cloudflared) installieren..."
-mkdir -p --mode=0755 /usr/share/keyrings
+[[ -d /usr/share/keyrings ]] || mkdir --mode=0755 /usr/share/keyrings
 curl -fsSL https://pkg.cloudflare.com/cloudflare-main.gpg | tee /usr/share/keyrings/cloudflare-main.gpg >/dev/null
 echo 'deb [signed-by=/usr/share/keyrings/cloudflare-main.gpg] https://pkg.cloudflare.com/cloudflared any main' \
   >/etc/apt/sources.list.d/cloudflared.list
@@ -82,9 +112,11 @@ apt-get install -y cloudflared
 echo "==> [5/6] XRDP (Windows Remote Desktop), Auto-Updates & 24/7-Betrieb konfigurieren..."
 adduser xrdp ssl-cert >/dev/null 2>&1 || true
 
-if command -v xfce4-session >/dev/null 2>&1 && [[ "$TARGET_USER" != "root" ]]; then
-  echo "xfce4-session" >"${TARGET_HOME}/.xsession"
-  chown "${TARGET_USER}:${TARGET_USER}" "${TARGET_HOME}/.xsession"
+XSESSION="${TARGET_HOME}/.xsession"
+if [[ -e "$XSESSION" || -L "$XSESSION" ]]; then
+  echo "    Vorhandene ${XSESSION} bleibt unveraendert."
+else
+  runuser -u "$TARGET_USER" -- bash -o noclobber -c 'echo xfce4-session >"$1"' bash "$XSESSION"
 fi
 
 # Prevent annoying "Authentication required to create a color managed device" popup over XRDP
@@ -131,7 +163,7 @@ echo " Setup erfolgreich abgeschlossen!"
 echo "======================================================================"
 echo " Lokale IP:       ${LOCAL_IP:-<IP pruefen mit: ip a>}"
 echo " Remote Desktop:  Windows 'Remotedesktopverbindung' -> ${LOCAL_IP}"
-echo " Go-Version:      $(/usr/local/go/bin/go version)"
+echo " Go-Version:      $(GOTOOLCHAIN=local /usr/local/go/bin/go version)"
 echo " Java-Version:    $(java -version 2>&1 | head -n 1)"
 echo " cloudflared:     $(cloudflared --version)"
 echo ""
